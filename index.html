@@ -69,6 +69,12 @@
     .placement-select{display:block}
     .placement-select select{display:block;margin-top:6px}
     .placement-direction{margin-top:12px}
+    .voltage-ac{margin:14px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;min-width:0}
+    .voltage-ac legend{padding:0 5px;font-weight:600}
+    .voltage-ac-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+    .voltage-ac-grid label{display:grid;gap:3px}
+    .voltage-ac-waveform{grid-column:1 / -1}
+    .voltage-ac .note{margin:8px 0 0;font-size:12px;color:var(--muted)}
     .placement-dialog [hidden]{display:none}
     .placement-error{color:#b42318;margin:8px 0 0;font-size:12px}
     .placement-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
@@ -112,7 +118,7 @@
           <div class="card"><div class="card-head"><div class="card-title"><span class="step-dot">7</span><h2>一步一步看懂</h2></div><small>电路 → 方程 → 结果</small></div><div class="card-body"><div class="steps" id="stepsBox"><div class="empty">运行分析后，会用简单步骤解释电路怎样变成方程并得到结果。</div></div></div></div>
         </section>
       </div>
-      <p class="note">教学原型 · 支持直流工作点、交流相量与扫频（R、L、C、独立源与开关）。交流源按峰值、0° 相位处理；暂态分析及其他求解方法仍可后续扩展。此工具用于学习与演示，请自行核对关键工程结果。</p>
+      <p class="note">教学原型 · 支持直流工作点、交流相量与扫频（R、L、C、独立源与开关）。交流电压源可设置波形、峰值和相位。</p>
     </div>
   </main>
 </div><div class="canvas-overlay" id="canvasOverlay" hidden><div class="canvas-overlay-head"><div><b>放大画布</b><br><span>工作区放大时图形整体缩小，缩回后整张电路按比例适配页面画布。</span></div><button class="btn canvas-overlay-close" id="closeCanvas">完成并缩回</button></div><div id="canvasControls"></div><div class="canvas-stage" id="canvasStage"></div></div><div class="toast" id="toast"></div>
@@ -132,6 +138,24 @@
         <option value="closed">闭合</option>
       </select>
     </label>
+    <fieldset id="voltageACFields" class="voltage-ac" hidden disabled>
+      <legend>交流电压</legend>
+      <div class="voltage-ac-grid">
+        <label class="voltage-ac-waveform">波形
+          <select id="voltageWaveform">
+            <option value="cos">余弦 cos</option>
+            <option value="sin">正弦 sin</option>
+          </select>
+        </label>
+        <label>峰值 (V)
+          <input id="voltageAmplitude" type="number" min="0" step="any" aria-describedby="voltageACNote">
+        </label>
+        <label>相位 (°)
+          <input id="voltagePhase" type="number" step="any" value="0" required>
+        </label>
+      </div>
+      <p id="voltageACNote" class="note">峰值留空时沿用直流电压。频率在「分析设置」中填写。</p>
+    </fieldset>
     <label class="placement-select placement-direction">
       放置方向
       <select id="placementDirection">
@@ -148,6 +172,6 @@
     </div>
   </form>
 </dialog>
-<script src="app.js?v=circuit-analysis-2"></script>
+<script src="app.js?v=sine-source-1"></script>
 </body></html>
 

@@ -7,6 +7,7 @@ state.probing = false;
 const labels={R:'电阻',C:'电容',L:'电感',V:'电压源',I:'电流源',S:'开关'};
 const parameterLabels = {R:'电阻值', C:'电容值', L:'电感值', V:'电压值', I:'电流值'};
 const defaultUnits = {R:'Ω', C:'μF', L:'mH', V:'V', I:'mA'};
+const defaultVoltageAC = {waveform:'cos', amplitude:null, phase:0};
 const unitOptions={R:[['Ω',1],['kΩ',1e3],['MΩ',1e6]],C:[['F',1],['mF',1e-3],['μF',1e-6],['nF',1e-9],['pF',1e-12]],L:[['H',1],['mH',1e-3],['μH',1e-6]],V:[['V',1],['mV',1e-3],['kV',1e3]],I:[['A',1],['mA',1e-3],['μA',1e-6]]};
 const prefixScales = new Map([['',1],['t',1e12],['g',1e9],['meg',1e6],['k',1e3],['m',1e-3],
   ['u',1e-6],['µ',1e-6],['μ',1e-6],['n',1e-9],['p',1e-12]]);
@@ -710,6 +711,7 @@ function wireGeometry(wire) {
 function openPartDialog(part, isNew = false) {
   const dialog = $('#placementDialog');
   const isSwitch = part.type === 'S';
+  const isVoltage = part.type === 'V';
   const input = $('#placementValue');
   const unit = $('#placementUnit');
 
@@ -719,6 +721,14 @@ function openPartDialog(part, isNew = false) {
   $('#placementDirection').value = String(part.rotation || 0);
   $('#placementValueFields').hidden = isSwitch;
   $('#placementSwitchFields').hidden = !isSwitch;
+  const acFields = $('#voltageACFields');
+  acFields.hidden = acFields.disabled = !isVoltage;
+  if (isVoltage) {
+    const {waveform, amplitude, phase} = part.ac ?? defaultVoltageAC;
+    $('#voltageWaveform').value = waveform;
+    $('#voltageAmplitude').value = amplitude ?? '';
+    $('#voltagePhase').value = phase;
+  }
   $('#placementError').hidden = true;
   input.value = '';
   input.disabled = isSwitch;
@@ -727,7 +737,7 @@ function openPartDialog(part, isNew = false) {
     $('#placementSwitchLabel').textContent = isNew ? '初始状态' : '开关状态';
     $('#placementSwitch').value = isNew ? 'open' : part.state;
   } else {
-    $('#placementValueLabel').textContent = parameterLabels[part.type];
+    $('#placementValueLabel').textContent = isVoltage ? '直流电压' : parameterLabels[part.type];
     const choices = unitOptions[part.type];
     unit.replaceChildren(...choices.map(([name]) => new Option(name, name)));
     const value = parseValue(part.value, part.type);
@@ -739,11 +749,12 @@ function openPartDialog(part, isNew = false) {
       isNew || !value ? label === defaultUnits[part.type] : scale === 1);
     unit.value = name;
     if (!isNew && Number.isFinite(value)) input.value = String(value / scale);
+    if (isNew && isVoltage) input.value = '0';
   }
   if (isNew) renderCustomCircuit();
   dialog.showModal();
   (isSwitch ? $('#placementSwitch') : input).focus();
-  if (!isNew && !isSwitch) input.select();
+  if ((!isNew && !isSwitch) || isVoltage) input.select();
 }
 
 function closePartDialog(save) {
@@ -768,6 +779,21 @@ function confirmPartDialog(event) {
   event.preventDefault();
   const part = state.partDialog?.part;
   if (!part) return;
+  let ac;
+  if (part.type === 'V') {
+    const amplitude = $('#voltageAmplitude');
+    ac = {
+      waveform:$('#voltageWaveform').value,
+      amplitude:amplitude.value === '' ? null : amplitude.valueAsNumber,
+      phase:$('#voltagePhase').valueAsNumber
+    };
+    if (!validVoltageAC(ac)) {
+      const error = $('#placementError');
+      error.textContent = `${part.id} 的交流峰值须为非负数，相位须为有效数值。`;
+      error.hidden = false;
+      return;
+    }
+  }
   if (part.type === 'S') {
     part.state = $('#placementSwitch').value;
     part.value = part.state;
@@ -785,10 +811,21 @@ function confirmPartDialog(event) {
     }
     if (number !== parseValue(part.value, part.type) / scale) part.value = String(amount);
   }
+  if (ac) part.ac = ac;
   setPartRotation(part, Number($('#placementDirection').value));
   closePartDialog(true);
 }
-function displayPartValue(p){if(p.type==='S')return p.state;const choices=unitOptions[p.type]||[],n=Number(p.value);if(!Number.isFinite(n)||!n)return p.value;const unit=choices.find(([,scale])=>Math.abs(n/scale)>=1&&Math.abs(n/scale)<1000)||choices[choices.length-1];return unit?`${Number((n/unit[1]).toPrecision(4))} ${unit[0]}`:p.value}
+function displayPartValue(p) {
+  if (p.type === 'S') return p.state;
+  if (p.type === 'V' && p.ac && $('#analysisType').value !== 'dc') {
+    const amplitude = p.ac.amplitude ?? parseValue(p.value, 'V');
+    if (Number.isFinite(amplitude)) return `${fmt(Math.abs(amplitude))} V~`;
+  }
+  const choices = unitOptions[p.type] || [], n = Number(p.value);
+  if (!Number.isFinite(n) || !n) return p.value;
+  const unit = choices.find(([,scale]) => Math.abs(n/scale)>=1 && Math.abs(n/scale)<1000) || choices[choices.length-1];
+  return unit ? `${Number((n/unit[1]).toPrecision(4))} ${unit[0]}` : p.value;
+}
 function invalidateResults(clearNodes = true) {
   const wasProbing = state.probing;
   state.last = null;
@@ -931,13 +968,32 @@ const cdeg = a => cabs(a) ? Math.atan2(a.im,a.re)*180/Math.PI : 0;
 const cfmt = a => `${fmt(a.re)} ${a.im<0?'−':'+'} j${fmt(Math.abs(a.im))}`;
 const fmt = n => Number.isFinite(n) ? Number(n.toPrecision(5)).toString() : '—';
 
+function validVoltageAC(ac) {
+  return !!ac && ['cos','sin'].includes(ac.waveform) && Number.isFinite(ac.phase)
+    && (ac.amplitude === null || (Number.isFinite(ac.amplitude) && ac.amplitude >= 0));
+}
+
+function voltagePhasor(ac, dcValue) {
+  const amplitude = ac.amplitude ?? dcValue;
+  // The solver and the time plot use a cosine reference.
+  const phase = ac.phase % 360 - (ac.waveform === 'sin' ? 90 : 0);
+  const angle = (phase % 360 + 360) % 360;
+  const axis = [[1,0],[0,1],[-1,0],[0,-1]][angle/90];
+  const radians = phase * Math.PI/180;
+  const [re, im] = axis ?? [Math.cos(radians),Math.sin(radians)];
+  return cx(amplitude*re,amplitude*im);
+}
+
 function prepareCircuit(type) {
   if (!state.parts.length) throw Error('请先添加电路元件。');
   const parts = state.parts.map(part => {
     if (!validNode(part.a) || !validNode(part.b)) throw Error(`${part.id} 的节点名无效。`);
     const number = part.type === 'S' ? 0 : partValue(part.type, part.value);
     if (!Number.isFinite(number)) throw Error(partValueMessage(part));
-    return {...part, number};
+    if (part.type !== 'V') return {...part, number};
+    const ac = part.ac ?? defaultVoltageAC;
+    if (type === 'ac' && !validVoltageAC(ac)) throw Error(`${part.id} 的交流源参数无效。`);
+    return {...part, number, voltage:type==='ac' ? voltagePhasor(ac,number) : cx(number)};
   });
   const parent = new Map();
   for (const {a,b} of [...parts, ...state.wires]) {
@@ -999,8 +1055,8 @@ function diagnoseConnections({type,nodes,vs,parts,terminalNodes}) {
     return seen;
   };
   for (const source of vs) {
-    const {id,a,b,number} = source;
-    if (a === b) throw Error(number ? `${id} 被短接：两个端子都连接到节点 ${a}。`
+    const {id,a,b,voltage} = source;
+    if (a === b) throw Error(cabs(voltage) ? `${id} 被短接：两个端子都连接到节点 ${a}。`
       : `${id} 两端同网（${a}），理想电压源的支路电流无法确定。`);
     if (reachable(a,edges).has(b)) throw Error(`${id} 与其他理想电压源构成闭合回路，请检查电压约束。`);
     edges.get(a).push(b);
@@ -1055,11 +1111,12 @@ function buildMna(circuit, frequency) {
     terms.push({label:id,description:`在节点 ${a} 与 ${b} 之间加入导纳。`,
       lines:[`Y = ${type==='ac'?cfmt(cx(re,im)):fmt(re)} S`]});
   }
-  vs.forEach(({id,a,b,number},k) => {
+  vs.forEach(({id,a,b,voltage},k) => {
     const r = nodes.length+k, i = g.get(a), j = g.get(b);
     add(i,r,1); add(r,i,1); add(j,r,-1); add(r,j,-1);
-    z[r].re = number;
-    terms.push({label:id,description:'增加理想电压源的支路电流未知量。',lines:[`V(${a}) − V(${b}) = ${fmt(number)} V`]});
+    z[r] = voltage;
+    const value = type==='ac' ? `${fmt(cabs(voltage))} ∠ ${fmt(cdeg(voltage))}°` : fmt(voltage.re);
+    terms.push({label:id,description:'增加理想电压源的支路电流未知量。',lines:[`V(${a}) − V(${b}) = ${value} V`]});
   });
   return {A,z,terms};
 }
@@ -1150,7 +1207,7 @@ function validFrequency(value) {
 }
 
 function defaultProbes({nodes,vs}) {
-  const driven = vs.find(p => p.number !== 0);
+  const driven = vs.find(p => cabs(p.voltage) !== 0);
   const input = (driven && (driven.a === '0' ? driven.b : driven.a)) || nodes[0];
   return [input,nodes.find(n => n !== input)].filter(Boolean);
 }
@@ -1371,12 +1428,15 @@ function readCircuitFile(data) {
         || !Object.hasOwn(labels,p.type) || typeof p.value!=='string' || p.value.length>100
         || typeof p.a!=='string' || typeof p.b!=='string' || !validNode(p.a) || !validNode(p.b)
         || (p.type==='S' && !['open','closed'].includes(p.state))
+        || (p.type==='V' && p.ac!==undefined && !validVoltageAC(p.ac))
         || (custom && (!point(p) || p.a!==`${p.id}.a` || p.b!==`${p.id}.b`
           || ![0,90,180,270].includes(p.rotation ?? 0)))) invalid();
     ids.add(p.id);
     contacts.add(p.a).add(p.b);
-    const {id,type,a,b,value,state,x,y,rotation} = p;
-    return {id,type,a,b,value,state,x,y,rotation};
+    const {id,type,a,b,value,state,x,y,rotation,ac} = p;
+    return {id,type,a,b,value,state,x,y,rotation,ac:type==='V' && ac ? {
+      waveform:ac.waveform, amplitude:ac.amplitude, phase:ac.phase
+    } : undefined};
   });
   const junctions = data.junctions.map(j => {
     if (!point(j) || typeof j.id!=='string' || !/^(?:0|J\d+)$/.test(j.id) || contacts.has(j.id)) invalid();
@@ -1430,7 +1490,7 @@ function syncAnalysisSettings() {
   $('#sweepControls').hidden = type!=='sweep';
   $('#analysisHint').textContent = type==='dc'
     ? '直流时电容开路、电感视为短路。'
-    : '交流源按峰值、0° 相位计算。扫频使用输出节点电压与输入节点电压之比。';
+    : '频率由本次分析统一设置。可在各电压源中编辑交流波形、峰值和相位。';
   refreshSweepNodes();
 }
 function renderACSteps(){const {terms,pivots,x,unknowns,frequency,floatingReference}=state.last,items=[{label:'先看频率和未知数',description:`交流频率为 ${fmt(frequency)} Hz。结果里的电压、电流会同时显示大小和相位。`,lines:[`需要求 ${unknowns.length} 个未知数：${unknowns.join('、')}`,floatingReference?`没有接地，暂把节点 ${floatingReference} 作为 0 V 起点。`:'以 GND（节点 0）作为 0 V 起点。']},...terms.map(t=>({label:`${t.label} 怎么参与计算`,description:t.description,lines:t.lines})),{label:'整理交流方程',description:'把电阻、电容、电感和电源的关系放进方程组。交流电容和电感的作用会随频率变化。',lines:[`A × x = z；本例有 ${state.last.A.length} 条方程。`,`系数包含实部和虚部，用来记录相位差。`]},{label:'解出大小和相位',description:'计算机逐步整理复数方程，得到每个节点的电压和每个电压源的电流。',lines:[`整理了 ${pivots.length} 步。`,`结果：${x.map((v,i)=>`${unknowns[i]} = ${cfmt(v)}`).join('；')}`]}];$('#stepsBox').innerHTML=items.map((s,i)=>`<div class="step"><div class="step-n">${i+1}</div><div><h3>${s.label}</h3><p>${s.description}<br>${s.lines.map(l=>`<code>${l}</code>`).join('<br>')}</p></div></div>`).join('')}
@@ -1449,6 +1509,7 @@ $('#drawType').addEventListener('change', event => {
 });
 $('#placementForm').addEventListener('submit', confirmPartDialog);
 $('#placementValue').addEventListener('input', () => { $('#placementError').hidden = true; });
+$('#voltageACFields').addEventListener('input', () => { $('#placementError').hidden = true; });
 $('#placementDirection').addEventListener('change', event => {
   if (!state.partDialog?.isNew) return;
   setPartRotation(state.partDialog.part, Number(event.currentTarget.value));
@@ -1477,6 +1538,7 @@ document.querySelectorAll('.analysis-tabs button').forEach(btn=>btn.addEventList
 $('#analysisType').addEventListener('change', () => {
   invalidateResults(false);
   syncAnalysisSettings();
+  renderCircuit();
 });
 for (const id of ['acFrequency','sweepStart','sweepStop','sweepCount']) {
   document.getElementById(id).addEventListener('input', () => invalidateResults(false));
